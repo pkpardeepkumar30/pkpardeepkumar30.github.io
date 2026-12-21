@@ -10,3 +10,7 @@ tmp/
 .env.*
 !.env.example
 Personal-Website-With-Research-Blogs/*
+
+# Private admin pages live in Supabase storage, never in this public repo.
+IB_Recruitment_*.html
+private/

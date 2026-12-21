@@ -1,0 +1,307 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+// The private pages are published only as an encrypted vault (public/admin/vault.json),
+// made on your computer with `npm run admin:lock`. This page decrypts it in the browser
+// when the right username and password are entered. No server or outside service is involved.
+---
+
+<BaseLayout title="Admin" description="Private admin area." className="page-main admin-main" noindex>
+  <div class="shell admin-shell">
+    <header class="admin-heading">
+      <p class="eyebrow">Admin</p>
+      <h1 data-admin-heading>Sign in</h1>
+    </header>
+
+    <form class="admin-card" data-view="login" novalidate>
+      <label for="admin-username">Username</label>
+      <input id="admin-username" name="username" autocomplete="username" required value="Admin" />
+      <label for="admin-password">Password</label>
+      <input id="admin-password" name="password" type="password" autocomplete="current-password" required />
+      <button class="button-link admin-submit" type="submit">Sign in</button>
+      <p class="admin-status" role="status" aria-live="polite" data-status="login"></p>
+      <div class="admin-divider" aria-hidden="true"></div>
+      <p class="admin-help">Forgot the password? Run <code>npm run admin:lock</code> on your computer to set a new one.</p>
+    </form>
+
+    <section class="admin-dashboard" data-view="dashboard" hidden>
+      <div class="admin-toolbar">
+        <p>Signed in as <strong>Admin</strong></p>
+        <button class="admin-text-button" type="button" data-sign-out>Sign out</button>
+      </div>
+      <p class="admin-status" role="status" aria-live="polite" data-status="dashboard"></p>
+      <div data-sections></div>
+    </section>
+  </div>
+
+  <div class="admin-viewer" data-view="viewer" hidden>
+    <div class="admin-viewer-bar">
+      <button class="admin-text-button" type="button" data-close-viewer>← Admin</button>
+      <span class="admin-viewer-title" data-viewer-title></span>
+      <span class="admin-viewer-actions">
+        <button class="admin-text-button" type="button" data-open-tab>Open in new tab ↗</button>
+        <button class="admin-text-button" type="button" data-sign-out>Sign out</button>
+      </span>
+    </div>
+    <iframe title="Private page" data-viewer-frame></iframe>
+  </div>
+</BaseLayout>
+
+<script>
+  import { openVault, vaultKey, toBase64, fromBase64 } from '../../lib/vault.mjs';
+
+  type Page = { section: string; file: string; html: string };
+  type Vault = { kdf: { salt: string } };
+
+  const SESSION_KEY = 'pk-admin-session';
+  const base = import.meta.env.BASE_URL;
+  const vaultUrl = `${base}admin/vault.json`;
+
+  const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector);
+  const heading = $<HTMLHeadingElement>('[data-admin-heading]')!;
+  const loginForm = $<HTMLFormElement>('[data-view="login"]')!;
+  const dashboard = $<HTMLElement>('[data-view="dashboard"]')!;
+  const viewer = $<HTMLDivElement>('[data-view="viewer"]')!;
+  const frame = $<HTMLIFrameElement>('[data-viewer-frame]')!;
+  const sectionsBox = $<HTMLDivElement>('[data-sections]')!;
+  let pages: Page[] = [];
+  let currentHtml = '';
+
+  function say(view: 'login' | 'dashboard', message: string, tone: 'ok' | 'error' = 'ok') {
+    const status = $<HTMLElement>(`[data-status="${view}"]`)!;
+    status.textContent = message;
+    status.dataset.tone = tone;
+  }
+
+  const prettyName = (value: string) =>
+    value.replace(/\.html?$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^./, (letter) => letter.toUpperCase());
+  const pageId = (page: Page) => (page.section ? `${page.section}/${page.file}` : page.file);
+
+  function rememberSession(vault: Vault, key: Uint8Array) {
+    // Kept only for this browser tab; closing the tab or signing out forgets it.
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ salt: vault.kdf.salt, key: toBase64(key) })); } catch { /* still works for this page view */ }
+  }
+  function savedSession(): { salt: string; key: string } | null {
+    try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null'); } catch { return null; }
+  }
+  function forgetSession() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing stored */ }
+  }
+
+  async function loadVault(): Promise<Vault | null> {
+    const response = await fetch(vaultUrl, { cache: 'no-store' });
+    if (!response.ok) return null;
+    return response.json();
+  }
+
+  function showLogin() {
+    loginForm.hidden = false;
+    dashboard.hidden = true;
+    heading.textContent = 'Sign in';
+  }
+
+  function showDashboard() {
+    loginForm.hidden = true;
+    dashboard.hidden = false;
+    heading.textContent = 'Your private pages';
+    say('dashboard', pages.length ? '' : 'No private pages yet.');
+    sectionsBox.replaceChildren();
+    const sections = [...new Set(pages.map((page) => page.section))];
+    for (const sectionName of sections) {
+      const section = document.createElement('section');
+      section.className = 'admin-section';
+      const title = document.createElement('h2');
+      title.textContent = sectionName ? prettyName(sectionName) : 'Pages';
+      const list = document.createElement('div');
+      list.className = 'admin-page-list';
+      for (const page of pages.filter((p) => p.section === sectionName)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'admin-page-card';
+        const name = document.createElement('strong');
+        name.textContent = prettyName(page.file);
+        const meta = document.createElement('span');
+        meta.textContent = page.file;
+        const arrow = document.createElement('span');
+        arrow.className = 'admin-page-arrow';
+        arrow.setAttribute('aria-hidden', 'true');
+        arrow.textContent = '→';
+        button.append(name, meta, arrow);
+        button.addEventListener('click', () => openPage(pageId(page), true));
+        list.append(button);
+      }
+      section.append(title, list);
+      sectionsBox.append(section);
+    }
+    const wanted = new URLSearchParams(location.search).get('view');
+    if (wanted) openPage(wanted, false);
+  }
+
+  function openPage(id: string, push: boolean) {
+    const page = pages.find((p) => pageId(p) === id);
+    if (!page) return;
+    currentHtml = page.html;
+    // Same-origin frame, so the page's own saved notes (browser storage), copy and download buttons work.
+    frame.srcdoc = currentHtml;
+    $<HTMLElement>('[data-viewer-title]')!.textContent = prettyName(page.file);
+    viewer.hidden = false;
+    document.documentElement.classList.add('admin-viewing');
+    if (push) history.pushState({ view: id }, '', `${location.pathname}?view=${encodeURIComponent(id)}`);
+  }
+
+  function closeViewer(updateAddress: boolean) {
+    viewer.hidden = true;
+    frame.srcdoc = '';
+    currentHtml = '';
+    document.documentElement.classList.remove('admin-viewing');
+    if (updateAddress) history.pushState(null, '', location.pathname);
+  }
+
+  function signOut() {
+    forgetSession();
+    pages = [];
+    closeViewer(false);
+    history.replaceState(null, '', location.pathname);
+    showLogin();
+  }
+
+  loginForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(loginForm);
+    const username = String(form.get('username') ?? '');
+    const password = String(form.get('password') ?? '');
+    if (!password) return say('login', 'Enter the password.', 'error');
+    const button = loginForm.querySelector('button')!;
+    button.disabled = true;
+    say('login', 'Unlocking…');
+    try {
+      const vault = await loadVault();
+      if (!vault) return say('login', 'Nothing has been published here yet.', 'error');
+      const key = await vaultKey(vault, username, password);
+      try {
+        pages = (await openVault(vault, key)).pages;
+      } catch {
+        return say('login', 'Username or password is incorrect.', 'error');
+      }
+      rememberSession(vault, key);
+      loginForm.reset();
+      say('login', '');
+      showDashboard();
+    } catch {
+      say('login', 'Could not reach the site. Check your connection and try again.', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  for (const button of document.querySelectorAll('[data-sign-out]')) button.addEventListener('click', signOut);
+  $<HTMLButtonElement>('[data-close-viewer]')!.addEventListener('click', () => closeViewer(true));
+  $<HTMLButtonElement>('[data-open-tab]')!.addEventListener('click', () => {
+    if (!currentHtml) return;
+    const url = URL.createObjectURL(new Blob([currentHtml], { type: 'text/html' }));
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  });
+  window.addEventListener('popstate', () => {
+    const wanted = new URLSearchParams(location.search).get('view');
+    if (!wanted && !viewer.hidden) closeViewer(false);
+    else if (wanted && viewer.hidden && pages.length) openPage(wanted, false);
+  });
+
+  // Stay signed in when the page is reloaded in the same tab.
+  (async () => {
+    const saved = savedSession();
+    if (!saved) return;
+    try {
+      const vault = await loadVault();
+      if (!vault || vault.kdf.salt !== saved.salt) return forgetSession();
+      pages = (await openVault(vault, fromBase64(saved.key))).pages;
+      showDashboard();
+    } catch {
+      forgetSession();
+    }
+  })();
+</script>
+
+<style is:global>
+  .admin-main { min-height: 75vh; }
+  .admin-shell { max-width: 46rem; }
+  .admin-heading { margin-bottom: 2rem; }
+  .admin-heading h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); }
+  .admin-card {
+    display: grid;
+    gap: 0.55rem;
+    max-width: 26rem;
+    padding: 1.8rem;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--surface-raised);
+  }
+  .admin-card[hidden], .admin-dashboard[hidden], .admin-viewer[hidden] { display: none; }
+  .admin-card label { margin-top: 0.4rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .admin-card input {
+    width: 100%;
+    padding: 0.7rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.95rem;
+  }
+  .admin-card input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .admin-submit { justify-self: start; cursor: pointer; }
+  .admin-submit:disabled { opacity: 0.55; cursor: progress; }
+  .admin-status { min-height: 1.4em; margin: 0; font-size: 0.85rem; color: var(--muted); }
+  .admin-status[data-tone='error'] { color: #a8432a; }
+  .admin-divider { height: 1px; margin: 0.6rem 0 0.2rem; background: var(--line); }
+  .admin-help { margin: 0; font-size: 0.85rem; color: var(--muted); }
+  .admin-help code { font-size: 0.8rem; padding: 0.1rem 0.3rem; border-radius: 3px; background: var(--surface); }
+  .admin-text-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-strong);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .admin-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+  .admin-toolbar p { margin: 0; font-size: 0.85rem; color: var(--muted); }
+  .admin-section { margin-top: 2rem; }
+  .admin-section h2 { margin: 0 0 0.9rem; font-size: 0.72rem; font-family: var(--sans); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .admin-page-list { display: grid; gap: 0.75rem; }
+  .admin-page-card {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.2rem 1rem;
+    width: 100%;
+    padding: 1.2rem 1.4rem;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--surface-raised);
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 160ms, background 160ms;
+  }
+  .admin-page-card:hover, .admin-page-card:focus-visible { border-color: var(--accent); background: var(--surface); }
+  .admin-page-card strong { font-family: var(--serif); font-size: 1.2rem; font-weight: 400; }
+  .admin-page-card span:not(.admin-page-arrow) { grid-column: 1; font-size: 0.8rem; color: var(--muted); }
+  .admin-page-arrow { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--accent-strong); }
+  .admin-viewer { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg); }
+  .admin-viewer-bar { display: flex; align-items: center; gap: 1rem; padding: 0.6rem 1rem; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .admin-viewer-title { flex: 1; overflow: hidden; font-size: 0.85rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .admin-viewer-actions { display: flex; gap: 1.2rem; }
+  .admin-viewer iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+  html.admin-viewing { overflow: hidden; }
+  @media (max-width: 600px) {
+    .admin-card { padding: 1.3rem; }
+    .admin-viewer-actions [data-open-tab] { display: none; }
+  }
+</style>

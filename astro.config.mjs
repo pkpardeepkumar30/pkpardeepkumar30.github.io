@@ -14,6 +14,7 @@ export default defineConfig({
       // Redirect stubs and the unlinked background pages stay out of the sitemap.
       filter: (page) =>
         ![
+          '/admin/',
           '/about/',
           '/blog/',
           '/cv/',

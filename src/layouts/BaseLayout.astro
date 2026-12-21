@@ -12,6 +12,7 @@ interface Props {
   image?: string;
   article?: boolean;
   className?: string;
+  noindex?: boolean;
 }
 
 const {
@@ -19,7 +20,8 @@ const {
   description = siteConfig.description,
   image = 'og-default.png',
   article = false,
-  className = ''
+  className = '',
+  noindex = false
 } = Astro.props;
 const fullTitle = title === siteConfig.title ? title : `${title} | ${siteConfig.name}`;
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
@@ -61,7 +63,7 @@ const structuredData = {
     <meta name="viewport" content="width=device-width" />
     <meta name="generator" content={Astro.generator} />
     <meta name="description" content={description} />
-    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <meta name="robots" content={noindex ? 'noindex,nofollow' : 'index,follow,max-image-preview:large'} />
     {googleSiteVerification && <meta name="google-site-verification" content={googleSiteVerification} />}
     <meta name="theme-color" content="#f6f5f0" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#141d19" media="(prefers-color-scheme: dark)" />
