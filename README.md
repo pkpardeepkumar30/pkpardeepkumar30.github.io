@@ -25,4 +25,4 @@ To change the password: run `npm run admin:lock` with the new password, then `np
 Forgot the password? Do the same; there is nothing to reset.
 
 Because the encrypted file is public, the password is what protects it: use at least 12 characters, ideally a
-few random words. Old versions of the vault stay in git history, readable with the password they were locked with.
+few random words. Old versions of the vault stay in git history, readable with the password they were locked  with.
